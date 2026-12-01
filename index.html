@@ -68,6 +68,20 @@ button { font: inherit; color: inherit; }
 .sw[aria-checked="true"] { outline: 2px solid var(--fg); }
 .sw:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
 @media (max-width: 960px) { .head-side { justify-items: start; } .accents { justify-content: flex-start; } }
+.mode { font: 600 12px var(--font); letter-spacing: .08em; text-transform: uppercase; padding: 6px 12px; border: 2px solid var(--fg); background: transparent; cursor: pointer; }
+.mode:active, .is-3d .mode { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.mode:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
+
+/* 3D view: the tiles leave the grid and hang on a curved wall rendered by three.js (CSS3D for the real
+   tiles, WebGL for the particle field behind them). The header floats above. */
+body.is-3d { overflow: hidden; }
+.is-3d .screen { position: fixed; inset: 0 0 auto; height: auto; z-index: 1; pointer-events: none; background: linear-gradient(var(--bg) 85%, transparent); }
+.is-3d .head { pointer-events: auto; }
+#world { position: fixed; inset: 0; touch-action: none; cursor: grab; }
+#world:active { cursor: grabbing; }
+#world > * { position: absolute !important; inset: 0; }
+#world .t { box-shadow: 0 18px 40px rgb(0 0 0 / .25); }
+#world .h { font-size: 22px; } /* wall tiles are a little shorter than grid tiles */
 
 .start { display: grid; gap: var(--gap); grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(150px, auto); min-height: 0; }
 .t { position: relative; overflow: hidden; min-width: 0; min-height: 0; background: var(--accent); color: var(--on-accent); padding: 14px; display: flex; flex-direction: column; gap: 6px; border: 0; text-align: left; }
@@ -221,6 +235,7 @@ dialog[open] .page { animation: turnstile .38s cubic-bezier(.1,.9,.2,1); }
   <header class="head">
     <h1 class="pano" aria-label="Golu Rajak">golu rajak</h1>
     <div class="head-side">
+      <button class="mode" id="mode" type="button" hidden>view in 3d</button>
       <p class="pano-sub"><b>full-stack developer</b><span>west bengal, india</span><span>building since 2021</span></p>
       <div class="accents" role="radiogroup" aria-label="Accent colour">
         <span class="accents-label">accent <b id="accent-name">emerald</b></span>
@@ -450,7 +465,7 @@ dialog[open] .page { animation: turnstile .38s cubic-bezier(.1,.9,.2,1); }
   </div>
 </dialog>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script>
   // Accent picker: the 20 Windows Phone accent colours. Picking one overrides --accent and derives
   // --accent-deep and a readable --on-accent (black or white, whichever contrasts more). The choice is
@@ -513,6 +528,10 @@ dialog[open] .page { animation: turnstile .38s cubic-bezier(.1,.9,.2,1); }
     if (!navigator.clipboard) { select(); return done('Selected'); }
     navigator.clipboard.writeText(email.textContent).then(() => done('Copied'), () => { select(); done('Selected'); });
   });
+</script>
+<script type="module">
+  import * as THREE from 'three';
+  import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 
   // 3D live tile: Ferris the Rust crab shoots down bacteria and fungus spores drifting in from the edges.
   // Each hit bursts the bug into particles and bumps the "bugs squashed" counter. Clicking the tile
@@ -521,7 +540,7 @@ dialog[open] .page { animation: turnstile .38s cubic-bezier(.1,.9,.2,1); }
   (function () {
     const host = document.getElementById('gltile');
     const counter = document.getElementById('kills');
-    if (!window.THREE || !host) return;
+    if (!host) return;
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let renderer;
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); } catch (e) { return; }
@@ -544,8 +563,9 @@ dialog[open] .page { animation: turnstile .38s cubic-bezier(.1,.9,.2,1); }
     // True when a plane point is on screen (with a small inset).
     const tmp = new THREE.Vector3();
     function onScreen(p, inset) { tmp.copy(p).project(camera); return Math.abs(tmp.x) < 1 - inset && Math.abs(tmp.y) < 1 - inset; }
-    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 0.85);
+    // three r155+ uses physical light units; the factor of PI keeps the r128 brightness.
+    scene.add(new THREE.AmbientLight(0xffffff, 0.6 * Math.PI));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.85 * Math.PI);
     sun.position.set(-5, 7, 10);
     scene.add(sun);
 
@@ -606,6 +626,7 @@ dialog[open] .page { animation: turnstile .38s cubic-bezier(.1,.9,.2,1); }
       return c;
     }
     const ferrisTex = new THREE.CanvasTexture(drawFerris());
+    ferrisTex.colorSpace = THREE.SRGBColorSpace;
     ferrisTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     const ferris = new THREE.Sprite(new THREE.SpriteMaterial({ map: ferrisTex, transparent: true }));
     const FW = 5.4, FH = 3.6; // world size, keeping the drawing's 3:2 aspect
@@ -822,6 +843,190 @@ dialog[open] .page { animation: turnstile .38s cubic-bezier(.1,.9,.2,1); }
       raf = requestAnimationFrame(loop);
     }
     kick();
+  })();
+
+  // Whole-site 3D view. The real tile elements (still buttons and links, still focusable) move into
+  // CSS3DObjects on a concave wall around the camera, like a panorama: drag or scroll to look around,
+  // hover or focus lifts a tile toward you. "back to flat" puts every tile back into the grid.
+  (function () {
+    const toggle = document.getElementById('mode');
+    const grid = document.querySelector('.start');
+    const head = document.querySelector('.head');
+    const tiles = [...grid.children];
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const keyOf = (el) => (el.id === 'gltile' ? 'gl' : [...el.classList].find((c) => c.startsWith('a-')).slice(2));
+    // [col, row, colSpan, rowSpan] on the desktop 8x4 grid, matching grid-template-areas above.
+    const WIDE = { gl: [0, 0, 4, 2], exp: [4, 0, 2, 2], abt: [6, 0, 2, 1], s1: [6, 1, 1, 1], s2: [7, 1, 1, 1], prj: [0, 2, 3, 2], brg: [3, 2, 2, 2], ct: [5, 2, 2, 1], s3: [7, 2, 1, 1], ln: [5, 3, 1, 1], gh: [6, 3, 1, 1], x: [7, 3, 1, 1] };
+    const GAP = 8, FOV = 50;
+    const clamp = THREE.MathUtils.clamp;
+
+    let box, gl, css, camera, scene, bg, stars, raf = 0, last = 0, patched = '';
+    let objs = [], R = 1000, Uw = 160, Uh = 160, cols = 8, rows = 4, headH = 0, maxYaw = 0, maxPan = 0;
+    let yaw = 0, yawT = 0, pan = 0, panT = 0, px = 0, py = 0, pxT = 0, pyT = 0;
+
+    function build() {
+      box = document.createElement('div');
+      box.id = 'world';
+      gl = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      gl.setPixelRatio(Math.min(devicePixelRatio, 2));
+      css = new CSS3DRenderer();
+      box.append(gl.domElement, css.domElement);
+      document.body.append(box);
+      camera = new THREE.PerspectiveCamera(FOV, 1, 1, 20000);
+      camera.rotation.order = 'YXZ';
+      scene = new THREE.Scene();
+      bg = new THREE.Scene();
+      // Particle shell in the accent colour, between 1.3 and 4 wall-radii away; scaled by R on resize.
+      const N = 1800, pos = new Float32Array(N * 3), v = new THREE.Vector3();
+      for (let i = 0; i < N; i++) {
+        v.randomDirection().multiplyScalar(1.3 + Math.random() * 2.7);
+        pos.set([v.x, v.y, v.z], i * 3);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      stars = new THREE.Points(geo, new THREE.PointsMaterial({ size: 4, transparent: true, opacity: 0.75 }));
+      bg.add(stars);
+      const tint = () => stars.material.color.set(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+      tint();
+      new MutationObserver(tint).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+
+      // Drag to look around; a drag must not also click the tile it started on.
+      let down = null, dragged = false;
+      box.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, yaw: yawT, pan: panT }; dragged = false; });
+      addEventListener('pointermove', (e) => {
+        pxT = e.clientX / innerWidth * 2 - 1; pyT = e.clientY / innerHeight * 2 - 1;
+        if (!down) return;
+        const dx = e.clientX - down.x, dy = e.clientY - down.y;
+        if (Math.hypot(dx, dy) > 6) dragged = true;
+        if (dragged) { yawT = clamp(down.yaw - dx / R, -maxYaw, maxYaw); panT = clamp(down.pan + dy, -maxPan, maxPan); }
+      });
+      addEventListener('pointerup', () => { down = null; });
+      box.addEventListener('click', (e) => { if (dragged) { e.preventDefault(); e.stopPropagation(); dragged = false; } }, true);
+      box.addEventListener('dragstart', (e) => e.preventDefault());
+      box.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        if (maxPan) panT = clamp(panT - e.deltaY, -maxPan, maxPan);
+        else yawT = clamp(yawT + (e.deltaX + e.deltaY) / R, -maxYaw, maxYaw);
+      }, { passive: false });
+      // Hover or keyboard focus lifts a tile; focus also turns the camera to it.
+      const owner = (n) => objs.find((o) => o.el.contains(n));
+      box.addEventListener('pointerover', (e) => { const h = owner(e.target); objs.forEach((o) => (o.liftT = o === h ? 1 : 0)); });
+      box.addEventListener('pointerleave', () => objs.forEach((o) => (o.liftT = 0)));
+      box.addEventListener('focusin', (e) => {
+        const f = owner(e.target);
+        if (!f) return;
+        objs.forEach((o) => (o.liftT = o === f ? 1 : 0));
+        yawT = clamp(f.sx / R, -maxYaw, maxYaw);
+        panT = clamp(f.sy, -maxPan, maxPan);
+      });
+      addEventListener('resize', () => objs.length && layout());
+    }
+
+    function layout() {
+      const W = innerWidth, H = innerHeight;
+      gl.setSize(W, H); css.setSize(W, H);
+      camera.aspect = W / H; camera.updateProjectionMatrix();
+      headH = head.getBoundingClientRect().bottom;
+      R = H / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2)); // the wall sits where 1 world unit = 1 CSS px
+      const wide = W >= 900 && W > H * 1.1;
+      if (wide) {
+        cols = 8; rows = 4;
+        objs.forEach((o) => (o.cell = WIDE[o.key]));
+      } else {
+        // Two columns in page order, like the phone grid; the hero tile is two rows tall and wide live
+        // tiles get extra height for their text, as in the phone grid.
+        cols = 2;
+        let x = 0, y = 0, rh = 1;
+        objs.forEach((o) => {
+          const cl = o.el.classList, w = cl.contains('wide') ? 2 : 1;
+          const h = o.key === 'gl' ? 2 : cl.contains('wide') && cl.contains('live') ? 1.4 : 1;
+          if (x + w > cols) { x = 0; y += rh; rh = 1; }
+          o.cell = [x, y, w, h]; x += w; rh = Math.max(rh, h);
+        });
+        rows = y + rh;
+      }
+      // ponytail: fit factors tuned by eye for the curve's edge magnification, not computed.
+      Uw = (W - (W < 600 ? 32 : 48)) * (wide ? 0.9 : 0.94) / cols;
+      Uh = wide ? clamp((H - headH - 48) / rows / 1.1, Uw * 0.6, Uw * 1.35) : Uw * 0.9;
+      objs.forEach((o) => {
+        const [c, r, w, h] = o.cell;
+        o.sx = (c + w / 2 - cols / 2) * Uw;
+        o.sy = (rows / 2 - r - h / 2) * Uh;
+        Object.assign(o.el.style, { width: `${w * Uw - GAP}px`, height: `${h * Uh - GAP}px`, minHeight: '0' });
+      });
+      const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * camera.aspect);
+      maxYaw = Math.max(0, (cols * Uw / 2) / R - hfov / 2 * 0.9) + 0.12;
+      maxPan = Math.max(0, (rows * Uh - (H - headH - 32)) / 2);
+      yawT = clamp(yawT, -maxYaw, maxYaw); panT = clamp(panT, -maxPan, maxPan);
+      stars.scale.setScalar(R);
+    }
+
+    function frame(now) {
+      raf = requestAnimationFrame(frame);
+      if (document.querySelector('dialog[open]')) { last = 0; return; }
+      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0, t = now / 1000;
+      last = now;
+      const k = (s) => Math.min(1, dt * s);
+      yaw += (yawT - yaw) * k(8); pan += (panT - pan) * k(8);
+      if (!reduce) { px += (pxT - px) * k(3); py += (pyT - py) * k(3); }
+      camera.position.set(0, pan + headH / 2, 0);
+      camera.rotation.set(-py * 0.03, -yaw - px * 0.05, 0);
+      objs.forEach((o) => {
+        o.intro = Math.min(1, o.intro + dt * 1.2);
+        o.lift += (o.liftT - o.lift) * k(10);
+        const e = 1 - Math.pow(1 - Math.max(0, o.intro), 3); // ease-out fly-in
+        const rad = R * (1 + (1 - e) * 2) - o.lift * 70 + (reduce ? 0 : Math.sin(t * 0.9 + o.phase) * 6);
+        const th = o.sx / R + (1 - e) * o.spin;
+        o.obj.position.set(rad * Math.sin(th), o.sy + (1 - e) * o.dy, -rad * Math.cos(th));
+        o.obj.rotation.set((1 - e) * o.spin, -th, 0);
+      });
+      stars.rotation.y = reduce ? 0 : t * 0.01;
+      gl.render(bg, camera);
+      css.render(scene, camera);
+      // three writes perspective(F) translateZ(F) on its camera element, putting the eye exactly on that
+      // element's plane; Chrome then hit-tests none of the tiles inside. 1px back fixes clicks, invisibly.
+      // (three only rewrites the style when the camera moves, so patch only fresh values.)
+      const camEl = css.domElement.firstChild.firstChild;
+      if (camEl.style.transform !== patched) {
+        patched = camEl.style.transform.replace(/translateZ\(([\d.]+)px\)/, (m, f) => `translateZ(${f - 1}px)`);
+        camEl.style.transform = patched;
+      }
+    }
+
+    function enter(save) {
+      if (!box) build();
+      box.hidden = false;
+      document.body.classList.add('is-3d');
+      toggle.textContent = 'back to flat';
+      objs = tiles.map((el, i) => ({
+        el, key: keyOf(el), saved: el.style.cssText, obj: new CSS3DObject(el),
+        intro: reduce ? 1 : -i * 0.06, spin: (Math.random() - 0.5) * 1.2, dy: (Math.random() - 0.5) * 600,
+        phase: Math.random() * 6.28, lift: 0, liftT: 0,
+      }));
+      objs.forEach((o) => scene.add(o.obj));
+      layout();
+      yaw = yawT = 0; pan = panT = maxPan; // start at the top of the wall
+      last = 0;
+      if (!raf) raf = requestAnimationFrame(frame);
+      if (save) { try { localStorage.setItem('view', '3d'); } catch (e) {} }
+    }
+
+    function exit() {
+      cancelAnimationFrame(raf); raf = 0;
+      // Removing a CSS3DObject detaches its element, so remove first, then put the tile back in the grid.
+      objs.forEach((o) => { scene.remove(o.obj); o.el.style.cssText = o.saved; grid.append(o.el); });
+      objs = [];
+      box.hidden = true;
+      document.body.classList.remove('is-3d');
+      toggle.textContent = 'view in 3d';
+      try { localStorage.setItem('view', 'flat'); } catch (e) {}
+    }
+
+    toggle.hidden = false;
+    toggle.addEventListener('click', () => (objs.length ? exit() : enter(true)));
+    let saved = null;
+    try { saved = localStorage.getItem('view'); } catch (e) {}
+    if (saved === '3d') enter(false);
   })();
 </script>
 </body>
